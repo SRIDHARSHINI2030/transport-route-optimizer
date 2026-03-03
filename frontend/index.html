@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Transport Route Optimizer</title>
+    <meta charset="utf-8" />
+
+    <!-- CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+
+    <style>
+    body {
+        margin: 0;
+        font-family: 'Segoe UI', sans-serif;
+        background: #0f172a;
+        color: white;
+    }
+
+    .container {
+        padding: 20px;
+        text-align: center;
+    }
+
+    h2 {
+        margin-bottom: 20px;
+    }
+
+    .controls {
+        background: #1e293b;
+        padding: 20px;
+        border-radius: 10px;
+        display: inline-block;
+    }
+
+    input, select {
+        padding: 8px;
+        margin: 8px;
+        border-radius: 5px;
+        border: none;
+    }
+
+    button {
+        padding: 8px 15px;
+        background: #3b82f6;
+        color: white;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+
+    button:hover {
+        background: #2563eb;
+    }
+
+    #result {
+        margin-top: 20px;
+        background: #1e293b;
+        padding: 15px;
+        border-radius: 8px;
+        display: inline-block;
+    }
+
+    #map {
+        height: 500px;
+        margin-top: 20px;
+    }
+</style>
+</head>
+<body>
+
+<div class="container">
+
+<h2>🚍 Smart Public Transport Optimizer</h2>
+
+<div class="controls">
+
+<input type="text" id="source" placeholder="Source (Central)">
+<input type="text" id="destination" placeholder="Destination (Airport)">
+
+<select id="algorithm">
+    <option value="dijkstra">Dijkstra</option>
+    <option value="astar">A*</option>
+</select>
+
+<label>
+    <input type="checkbox" id="trafficMode">
+    Traffic Mode
+</label>
+
+<button onclick="findRoute()">Find Route</button>
+
+</div>
+
+<h3 id="result"></h3>
+
+<div id="map"></div> 
+
+</div>
+
+
+<!-- JS -->
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+
+// map
+var map = L.map('map').setView([13.0827, 80.2707], 11); // Chennai
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap'
+}).addTo(map);
+
+// Stoppings
+const stopCoordinates = {
+    "Central": [13.0827, 80.2750],
+    "Egmore": [13.0732, 80.2609],
+    "Guindy": [13.0108, 80.2206],
+    "Alandur": [13.0049, 80.2016],
+    "Airport": [12.9941, 80.1709],
+    "Velachery": [12.9750, 80.2212]
+};
+
+var routeLine;
+var busMarkers = [];
+var animationIntervals = [];
+var countdownInterval;
+
+function findRoute() {
+
+    let source = document.getElementById("source").value;
+    let destination = document.getElementById("destination").value;
+    let algo = document.getElementById("algorithm").value;
+    let traffic = document.getElementById("trafficMode").checked ? "on" : "off";
+
+    fetch(`http://127.0.0.1:5000/route?source=${source}&destination=${destination}&algo=${algo}&traffic=${traffic}`)
+        .then(response => response.json())
+        .then(data => {
+
+            if (data.error) {
+                document.getElementById("result").innerText = data.error;
+                return;
+            }
+
+            let remainingTime = data.estimated_time_minutes * 60; // convert to seconds
+
+document.getElementById("result").innerText =
+    "Optimal Route: " + data.optimal_route.join(" → ") +
+    " | Distance: " + data.total_distance_km + " km" +
+    " | ETA: " + data.estimated_time_minutes + " mins";
+
+if (countdownInterval) clearInterval(countdownInterval);
+
+countdownInterval = setInterval(() => {
+    if (remainingTime <= 0) {
+        clearInterval(countdownInterval);
+        document.getElementById("result").innerText += " | Arrived";
+        return;
+    }
+
+    remainingTime--;
+
+    let mins = Math.floor(remainingTime / 60);
+    let secs = remainingTime % 60;
+
+    document.getElementById("result").innerText =
+        "Optimal Route: " + data.optimal_route.join(" → ") +
+        " | Distance: " + data.total_distance_km + " km" +
+        " | ETA: " + mins + "m " + secs + "s";
+}, 1000);
+
+            //  old route-remove
+            if (routeLine) map.removeLayer(routeLine);
+
+            //  old buses-remove
+            busMarkers.forEach(marker => map.removeLayer(marker));
+            animationIntervals.forEach(interval => clearInterval(interval));
+            busMarkers = [];
+            animationIntervals = [];
+
+            let latlngs = data.optimal_route.map(stop => stopCoordinates[stop]);
+
+            // route line
+            routeLine = L.polyline(latlngs, { color: 'blue' }).addTo(map);
+            map.fitBounds(routeLine.getBounds());
+
+            // Create 3 buses
+            for (let i = 0; i < 3; i++) {
+
+                let speed = 1500 + (i * 500);
+                let startDelay = i * 1000;
+
+                let marker = L.marker(latlngs[0]).addTo(map)
+                    .bindPopup("🚌 Bus " + (i+1));
+
+                busMarkers.push(marker);
+
+                setTimeout(() => {
+
+                    let index = 0;
+
+                    let interval = setInterval(() => {
+
+                        index++;
+
+                        if (index >= latlngs.length) {
+                            clearInterval(interval);
+                            marker.bindPopup("🚌 Bus " + (i+1) + " Reached Destination");
+                            return;
+                        }
+
+                        marker.setLatLng(latlngs[index]);
+                        marker.bindPopup("🚌 Bus " + (i+1) + " → " + data.optimal_route[index]);
+
+                    }, speed);
+
+                    animationIntervals.push(interval);
+
+                }, startDelay);
+            }
+
+        })
+        .catch(error => {
+            console.error("Error:", error);
+        });
+}
+
+</script>
+
+</body>
+</html>
